@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.tool
 
-import io.github.mangi.eta.agent.model.AgentToolCatalog
+import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,8 +14,11 @@ import org.junit.Test
 class AgentToolRequirementsTest {
     @Test
     fun everyRegisteredToolHasExactlyOneRequirement() {
-        val tools = catalog(root = true).also { CharacterMemoryTools.appendSchemas(it) }
-        val executionOnly = setOf("input_text", "replace_text", "clear_text", "paste_text")
+        val tools = catalog(root = true)
+            .also { CharacterMemoryTools.appendSchemas(it) }
+            .also { ImageGenToolCatalog.appendTo(it) }
+        val executionOnly = setOf("input_text", "replace_text", "clear_text", "paste_text") +
+            AgentConsolidatedTools.legacyToolNames
         assertEquals(AgentToolRequirements.toolNames - executionOnly, tools.names())
         executionOnly.forEach { name -> assertFalse("$name 仅保留执行兼容，不再向模型暴露", name in tools.names()) }
         assertEquals(tools.length(), tools.names().size)
@@ -24,6 +28,7 @@ class AgentToolRequirementsTest {
     @Test
     fun ordinaryCatalogDoesNotExposeCharacterMemoryTools() {
         assertTrue(catalog(root = true).names().none { it in CharacterMemoryTools.NAMES })
+        assertTrue(catalog(root = true).names().none { it in ImageGenToolCatalog.names })
     }
 
     @Test
@@ -60,8 +65,8 @@ class AgentToolRequirementsTest {
             notificationsAllowed = false, usageAllowed = false, locationAllowed = false, colorOs = false,
         )
         val names = restricted.project(catalog(root = true)).names()
-        assertTrue(setOf("launch_app", "open_uri", "terminal", "browser_use").all { it in names })
-        assertTrue(setOf("observe_screen", "wait_for_text", "wait_for_package", "recent_notifications", "app_usage_summary", "get_current_location").none { it in names })
+        assertTrue(setOf("launch_app", "open_uri", "terminal", "browser_use", "device_info", "device_control", "alarm", "personal_activity").all { it in names })
+        assertTrue(setOf("observe_screen", "wait_for_text", "wait_for_package", "personal_search", "note", "read_credentials").none { it in names })
         assertEquals("ROOT_REQUIRED", restricted.unavailableCode("search_coloros_notes"))
         assertEquals("DEVICE_UNSUPPORTED", restricted.copy(rootAvailable = true).unavailableCode("search_coloros_notes"))
         assertEquals(null, restricted.copy(notificationsAllowed = true).unavailableCode("recent_notifications"))

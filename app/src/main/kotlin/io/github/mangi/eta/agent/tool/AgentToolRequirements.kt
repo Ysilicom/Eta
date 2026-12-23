@@ -2,9 +2,9 @@ package io.github.mangi.eta.agent.tool
 
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.model.AgentTerminalToolCatalog
-import io.github.mangi.eta.agent.model.AgentFileToolCatalog
-import io.github.mangi.eta.agent.model.AgentPhoneToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 
 internal enum class RootRequirement { NONE, PARTIAL, REQUIRED }
@@ -18,6 +18,8 @@ internal data class LocalToolRequirement(
     val accessibility: Boolean = false,
     val systemAccess: ToolSystemAccess = ToolSystemAccess.NONE,
     val colorOs: Boolean = false,
+    val gui: Boolean = false,
+    val freshObservation: Boolean = false,
 )
 
 /** 展示、模型目录与执行边界共同使用的本地工具能力合同。未登记的工具不能发布。 */
@@ -30,8 +32,8 @@ internal object AgentToolRequirements {
         }
         register(
             RootRequirement.NONE,
-            "get_current_context", "search_apps", "launch_app", "open_uri", "browser_use", "web_search", "fetch_url",
-            "observe_screen", "tap", "tap_area", "tap_element", "long_press",
+            "get_current_context", "search_apps", "launch_app", "present_to_user", "open_uri", "browser_use", "web_search", "fetch_url",
+            "observe_screen", "release_gui", "tap", "tap_area", "tap_element", "long_press",
             "long_press_element", "swipe", "scroll", "scroll_element", "type_text", "input_text",
             "replace_text", "clear_text", "set_clipboard", "get_clipboard", "paste_text",
             "wait", "wait_for_text", "wait_for_package", "open_system_panel",
@@ -41,10 +43,11 @@ internal object AgentToolRequirements {
             "character_memory_get", "character_memory_write",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
+            "generate_image",
         )
         register(
             RootRequirement.PARTIAL,
-            "press_key", "network_info", "get_setting", "recent_notifications",
+            "app_functions", "press_key", "network_info", "get_setting", "recent_notifications",
             "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "read_file",
             "write_file", "list_directory", "read_image", "edit_file", "stat_file", "glob_files", "grep_files",
         )
@@ -73,6 +76,15 @@ internal object AgentToolRequirements {
             "replace_text", "clear_text", "paste_text", "press_key", "open_system_panel",
             "wait_for_text", "wait_for_package",
         ).forEach { name -> put(name, getValue(name).copy(accessibility = true)) }
+        listOf(
+            "observe_screen", "launch_app", "present_to_user", "open_uri", "open_system_panel",
+            "wait", "wait_for_text", "wait_for_package", "set_clipboard", "get_clipboard",
+        ).forEach { name -> put(name, getValue(name).copy(gui = true)) }
+        listOf(
+            "tap", "tap_area", "tap_element", "long_press", "long_press_element", "swipe",
+            "scroll", "scroll_element", "type_text", "input_text", "replace_text", "clear_text",
+            "paste_text", "press_key",
+        ).forEach { name -> put(name, getValue(name).copy(gui = true, freshObservation = true)) }
         mapOf(
             "recent_notifications" to ToolSystemAccess.NOTIFICATIONS,
             "search_notification_history" to ToolSystemAccess.NOTIFICATIONS,
@@ -89,6 +101,33 @@ internal object AgentToolRequirements {
         listOf("search_system_memories", "search_saved_places", "search_personal_orders").forEach { name ->
             put(name, getValue(name).copy(lsposedRequirement = LsposedRequirement.OPTIONAL))
         }
+        // 领域归并工具的能力要求统一从其子动作派生，不手工重复维护。
+        AgentConsolidatedTools.specs.forEach { spec ->
+            val memberReqs = spec.members.map { getValue(it.legacyName) }
+            val rootReq = when {
+                memberReqs.all { it.rootRequirement == RootRequirement.NONE } -> RootRequirement.NONE
+                memberReqs.all { it.rootRequirement == RootRequirement.REQUIRED } -> RootRequirement.REQUIRED
+                else -> RootRequirement.PARTIAL
+            }
+            val lsposed = when {
+                memberReqs.all { it.lsposedRequirement == LsposedRequirement.REQUIRED } -> LsposedRequirement.REQUIRED
+                memberReqs.any { it.lsposedRequirement == LsposedRequirement.OPTIONAL } -> LsposedRequirement.OPTIONAL
+                else -> LsposedRequirement.NONE
+            }
+            val distinctAccess = memberReqs.map { it.systemAccess }.toSet()
+            check(
+                put(
+                    spec.name,
+                    LocalToolRequirement(
+                        rootRequirement = rootReq,
+                        lsposedRequirement = lsposed,
+                        accessibility = memberReqs.all { it.accessibility },
+                        systemAccess = distinctAccess.singleOrNull() ?: ToolSystemAccess.NONE,
+                        colorOs = memberReqs.all { it.colorOs },
+                    ),
+                ) == null,
+            ) { "Duplicate tool: ${spec.name}" }
+        }
     }
 
     val toolNames: Set<String> get() = definitions.keys
@@ -100,8 +139,21 @@ internal object AgentToolRequirements {
 
     fun requiresAccessibility(name: String): Boolean = find(name)?.accessibility == true
 
+    fun requiresGuiControl(name: String?): Boolean = name?.let(::find)?.gui == true
+
+    fun requiresFreshObservation(name: String): Boolean = find(name)?.freshObservation == true
+
+    fun hasForegroundIntentFallback(name: String?): Boolean = name == "set_alarm" || name == "set_timer"
+
     fun rootDenied(name: String, arguments: JSONObject, rootAvailable: Boolean): Boolean {
         if (rootAvailable) return false
+        if (AgentConsolidatedTools.find(name) != null) {
+            return when (val resolved = AgentConsolidatedTools.resolve(name, arguments)) {
+                is AgentConsolidatedTools.Resolution.Matched ->
+                    rootDenied(resolved.legacyName, resolved.legacyArgs, false)
+                is AgentConsolidatedTools.Resolution.InvalidSelector -> false
+            }
+        }
         if (rootRequirement(name) == RootRequirement.REQUIRED) return true
         return when (name) {
             "press_key" -> arguments.optString("button").equals("PASTE", ignoreCase = true)
@@ -116,7 +168,13 @@ internal object AgentToolRequirements {
             val name = original.getJSONObject("function").getString("name")
             val requirement = rootRequirement(name)
             if (!rootAvailable && requirement == RootRequirement.REQUIRED) continue
-            val tool = JSONObject(original.toString())
+            val tool = if (!rootAvailable && AgentConsolidatedTools.find(name) != null) {
+                AgentConsolidatedTools.filterTool(original) { member ->
+                    rootRequirement(member.legacyName) != RootRequirement.REQUIRED
+                } ?: continue
+            } else {
+                JSONObject(original.toString())
+            }
             if (!rootAvailable) projectUnprivileged(tool.getJSONObject("function"))
             result.put(tool)
         }

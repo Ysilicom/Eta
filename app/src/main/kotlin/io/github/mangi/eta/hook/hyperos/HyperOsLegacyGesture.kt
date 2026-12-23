@@ -3,8 +3,8 @@ package io.github.mangi.eta.hook.hyperos
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import io.github.mangi.eta.core.HookRegistrar
-import io.github.mangi.eta.core.HookSupport
+import io.github.mangi.eta.hook.support.HookRegistrar
+import io.github.mangi.eta.hook.support.HookSupport
 import io.github.mangi.eta.core.safeLogType
 import java.util.WeakHashMap
 
@@ -57,7 +57,7 @@ internal object HyperOsLegacyGesture {
         } ?: return
 
         val prepare = HookSupport.findMethod(type, "startRecentsAnimationPre")
-        if (prepare?.returnType == Void.TYPE) {
+        if (prepare != null && prepare.returnType == Void.TYPE) {
             hooks.intercept("hyperos.legacy-recents", prepare, "NavStubView.startRecentsAnimationPre") { chain ->
                 if (HyperOsSearchTrigger.isEnabled() && gestures[chain.getThisObject()]?.pending == true) null
                 else chain.proceed()

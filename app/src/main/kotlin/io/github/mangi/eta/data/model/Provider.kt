@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 internal object ProviderTypes {
     const val OPENAI_COMPATIBLE = "openai_compatible"
     const val ANTHROPIC = "anthropic"
+    const val GEMINI = "gemini"
     const val CUSTOM = "custom"
 }
 
@@ -14,18 +15,44 @@ internal object OpenAiEndpointMode {
     const val RESPONSES = "responses"
 }
 
+internal object GeminiEndpointMode {
+    const val AI_STUDIO = "ai_studio"
+    const val GENERATE_CONTENT = "generate_content"
+    const val VERTEX_AI = "vertex_ai"
+
+    fun normalize(value: String?): String = when (value?.trim()?.lowercase()) {
+        VERTEX_AI -> VERTEX_AI
+        GENERATE_CONTENT -> GENERATE_CONTENT
+        else -> AI_STUDIO
+    }
+}
+
+internal object ProviderAuthModes {
+    const val API_KEY = "api_key"
+    const val OPENAI_CHATGPT = "openai_chatgpt"
+    const val XAI_GROK = "xai_grok"
+
+    fun isOAuth(mode: String): Boolean = mode == OPENAI_CHATGPT || mode == XAI_GROK
+}
+
 internal object ProviderSourceTypes {
     const val CUSTOM = "custom"
     const val OPENAI = "openai"
+    const val XAI = "xai"
     const val ANTHROPIC = "anthropic"
+    const val GEMINI = "gemini"
     const val BAILIAN = "bailian"
     const val DEEPSEEK = "deepseek"
+    const val VOLCENGINE = "volcengine"
+    const val ZHIPU = "zhipu"
+    const val HUNYUAN = "hunyuan"
     const val MOONSHOT = "moonshot"
     const val MIMO = "mimo"
     const val MINIMAX = "minimax"
     const val STEPFUN = "stepfun"
     const val SILICONFLOW = "siliconflow"
     const val OPENROUTER = "openrouter"
+    const val MISTRAL = "mistral"
 }
 
 @Serializable
@@ -35,6 +62,7 @@ sealed interface ProviderSetting {
     val baseUrl: String
     val sourceType: String
     val apiKey: String
+    val authMode: String
     val isEnabled: Boolean
     val isBuiltIn: Boolean
     val sortOrder: Int
@@ -65,6 +93,7 @@ data class OpenAiCompatibleProviderSetting(
     override val createdAt: Long = System.currentTimeMillis(),
     val endpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,
     override val hostedWebSearchEnabled: Boolean = false,
+    override val authMode: String = ProviderAuthModes.API_KEY,
 ) : ProviderSetting
 
 @Serializable
@@ -83,10 +112,44 @@ data class AnthropicProviderSetting(
     override val customHeaders: List<CustomHeader> = emptyList(),
     override val customBody: List<CustomBody> = emptyList(),
     override val createdAt: Long = System.currentTimeMillis(),
-    val anthropicVersion: String = DEFAULT_ANTHROPIC_VERSION
+    val anthropicVersion: String = DEFAULT_ANTHROPIC_VERSION,
+    override val authMode: String = ProviderAuthModes.API_KEY,
 ) : ProviderSetting {
     companion object {
         const val DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
+    }
+}
+
+@Serializable
+@SerialName(ProviderTypes.GEMINI)
+data class GeminiProviderSetting(
+    override val id: String,
+    override val name: String,
+    override val baseUrl: String = DEFAULT_BASE_URL,
+    override val sourceType: String = ProviderSourceTypes.GEMINI,
+    override val apiKey: String = "",
+    override val isEnabled: Boolean = true,
+    override val isBuiltIn: Boolean = false,
+    override val sortOrder: Int = 0,
+    override val systemPrompt: String? = null,
+    override val models: List<Model> = emptyList(),
+    override val customHeaders: List<CustomHeader> = emptyList(),
+    override val customBody: List<CustomBody> = emptyList(),
+    override val createdAt: Long = System.currentTimeMillis(),
+    override val hostedWebSearchEnabled: Boolean = false,
+    val endpointMode: String = GeminiEndpointMode.AI_STUDIO,
+    val vertexProject: String = "",
+    val vertexLocation: String = DEFAULT_VERTEX_LOCATION,
+) : ProviderSetting {
+    override val authMode: String get() = ProviderAuthModes.API_KEY
+
+    val isVertexAi: Boolean
+        get() = GeminiEndpointMode.normalize(endpointMode) == GeminiEndpointMode.VERTEX_AI
+
+    companion object {
+        const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+        const val DEFAULT_VERTEX_BASE_URL = "https://aiplatform.googleapis.com/v1beta1"
+        const val DEFAULT_VERTEX_LOCATION = "global"
     }
 }
 
@@ -108,21 +171,19 @@ data class CustomProviderSetting(
     override val createdAt: Long = System.currentTimeMillis(),
     val endpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,
     override val hostedWebSearchEnabled: Boolean = false,
+    override val authMode: String = ProviderAuthModes.API_KEY,
 ) : ProviderSetting
 
 internal val ProviderSetting.runtimeProviderType: String
     get() = when (this) {
         is AnthropicProviderSetting -> ProviderTypes.ANTHROPIC
+        is GeminiProviderSetting -> ProviderTypes.GEMINI
         is OpenAiCompatibleProviderSetting,
         is CustomProviderSetting -> ProviderTypes.OPENAI_COMPATIBLE
     }
 
 internal val ProviderSetting.typeLabel: String
-    get() = when (this) {
-        is AnthropicProviderSetting -> "Anthropic Messages"
-        is OpenAiCompatibleProviderSetting -> "OpenAI-compatible"
-        is CustomProviderSetting -> "Custom OpenAI-compatible"
-    }
+    get() = configuredProtocol.listLabel
 
 internal val ProviderSetting.displayApiKeySummary: String
     get() = when {
@@ -135,6 +196,7 @@ internal fun ProviderSetting.withModels(models: List<Model>): ProviderSetting =
     when (this) {
         is OpenAiCompatibleProviderSetting -> copy(models = models)
         is AnthropicProviderSetting -> copy(models = models)
+        is GeminiProviderSetting -> copy(models = models)
         is CustomProviderSetting -> copy(models = models)
     }
 
@@ -142,6 +204,7 @@ internal fun ProviderSetting.withSortOrder(sortOrder: Int): ProviderSetting =
     when (this) {
         is OpenAiCompatibleProviderSetting -> copy(sortOrder = sortOrder)
         is AnthropicProviderSetting -> copy(sortOrder = sortOrder)
+        is GeminiProviderSetting -> copy(sortOrder = sortOrder)
         is CustomProviderSetting -> copy(sortOrder = sortOrder)
     }
 
@@ -149,6 +212,7 @@ internal fun ProviderSetting.withId(id: String): ProviderSetting =
     when (this) {
         is OpenAiCompatibleProviderSetting -> copy(id = id)
         is AnthropicProviderSetting -> copy(id = id)
+        is GeminiProviderSetting -> copy(id = id)
         is CustomProviderSetting -> copy(id = id)
     }
 
@@ -156,6 +220,7 @@ internal fun ProviderSetting.withApiKey(apiKey: String): ProviderSetting =
     when (this) {
         is OpenAiCompatibleProviderSetting -> copy(apiKey = apiKey)
         is AnthropicProviderSetting -> copy(apiKey = apiKey)
+        is GeminiProviderSetting -> copy(apiKey = apiKey)
         is CustomProviderSetting -> copy(apiKey = apiKey)
     }
 

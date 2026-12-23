@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.ui.model.LOCAL_NETWORK_PERMISSION_ITEM_ID
+import io.github.mangi.eta.ui.model.PermissionGroupUi
 import io.github.mangi.eta.ui.model.PermissionStatusUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -20,7 +21,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [37], application = Application::class)
 class LocalNetworkPermissionTest {
     @Test
-    @Config(sdk = [33, 36])
+    @Config(sdk = [34, 36])
     fun olderDevicesDoNotCheckOrDisplayTheNewPermission() {
         val context = PermissionContext(granted = false)
 
@@ -36,6 +37,7 @@ class LocalNetworkPermissionTest {
         assertEquals(LocalNetworkPermission.AccessState.DENIED, LocalNetworkPermission.accessState(context))
         val item = requireNotNull(localNetworkPermissionHealthItem(context))
         assertEquals(LOCAL_NETWORK_PERMISSION_ITEM_ID, item.id)
+        assertEquals(PermissionGroupUi.Data, item.group)
         assertEquals(PermissionStatusUi.Missing, item.status)
         assertNotNull(item.primaryActionLabel)
         assertEquals(setOf(Manifest.permission.ACCESS_LOCAL_NETWORK), context.checkedPermissions.toSet())

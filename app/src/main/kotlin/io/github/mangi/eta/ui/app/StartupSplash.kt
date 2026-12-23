@@ -2,19 +2,22 @@ package io.github.mangi.eta.ui.app
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.view.View
 import android.view.ViewTreeObserver
-import android.view.animation.AnimationUtils
+import android.view.animation.PathInterpolator
 import android.window.SplashScreenView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import io.github.mangi.eta.R
 import java.time.Duration
 import java.time.Instant
-import kotlin.math.roundToInt
+
+internal const val SPLASH_MAX_REMAINING_WAIT_MS = 600L
+private const val SPLASH_EXIT_FADE_DURATION_MS = 160L
+private const val SPLASH_EXIT_ICON_END_SCALE = 1.05f
 
 internal fun ComponentActivity.installStartupSplash(
     isContentReady: () -> Boolean,
@@ -22,20 +25,32 @@ internal fun ComponentActivity.installStartupSplash(
     StartupSplash(this, isContentReady).install()
 }
 
+internal fun computeRemainingIconAnimationMs(
+    animationStart: Instant?,
+    animationDuration: Duration?,
+    now: Instant = Instant.now(),
+    maxWaitMs: Long = SPLASH_MAX_REMAINING_WAIT_MS,
+): Long {
+    if (animationStart == null || animationDuration == null) return 0L
+    val totalMs = animationDuration.toMillis().coerceIn(0L, maxWaitMs)
+    if (totalMs <= 0L) return 0L
+    val elapsedMs = Duration.between(animationStart, now).toMillis().coerceAtLeast(0L)
+    return (totalMs - elapsedMs).coerceIn(0L, maxWaitMs)
+}
+
 private class StartupSplash(
     private val activity: ComponentActivity,
     private val isContentReady: () -> Boolean,
 ) : DefaultLifecycleObserver, ViewTreeObserver.OnPreDrawListener {
     private val content = activity.findViewById<View>(android.R.id.content)
-    private var splashView: SplashScreenView? = null
-    private var exitAnimator: ValueAnimator? = null
-    private var hasStopped = false
+    private var activeSplashView: SplashScreenView? = null
+    private var exitAnimator: Animator? = null
 
     fun install() {
         activity.lifecycle.addObserver(this)
         // 外观配置异步读取完成后才允许首帧，避免系统启动画面先退到空白窗口。
         content.viewTreeObserver.addOnPreDrawListener(this)
-        activity.splashScreen.setOnExitAnimationListener(::onExit)
+        activity.splashScreen.setOnExitAnimationListener(::onSplashScreenExit)
     }
 
     override fun onPreDraw(): Boolean {
@@ -44,89 +59,66 @@ private class StartupSplash(
         return true
     }
 
-    private fun onExit(view: SplashScreenView) {
-        splashView = view
-        if (hasStopped || !ValueAnimator.areAnimatorsEnabled() ||
-            !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-        ) {
-            dismiss()
+    private fun onSplashScreenExit(splashScreenView: SplashScreenView) {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            splashScreenView.remove()
             return
         }
-
-        val durationScale = ValueAnimator.getDurationScale()
-        val remaining = remainingSplashAnimationMillis(
-            animationStart = view.iconAnimationStart,
-            animationDuration = view.iconAnimationDuration,
-            now = Instant.now(),
-            durationScale = durationScale,
+        activeSplashView = splashScreenView
+        val remainingMs = computeRemainingIconAnimationMs(
+            animationStart = splashScreenView.iconAnimationStart,
+            animationDuration = splashScreenView.iconAnimationDuration,
         )
-        if (!durationScale.isFinite() || durationScale <= 0f) {
-            dismiss()
-            return
+        val interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+        val fadeOut = ObjectAnimator.ofFloat(splashScreenView, View.ALPHA, 1f, 0f).apply {
+            duration = SPLASH_EXIT_FADE_DURATION_MS
+            this.interpolator = interpolator
         }
-        val background = view.background.mutate()
-        val backgroundAlpha = background.alpha
-        val icon = view.iconView
-        val iconAlpha = icon?.alpha ?: 1f
-        val animator = ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = activity.resources.getInteger(R.integer.splash_exit_duration).toLong()
-            // ValueAnimator 会自行应用系统倍率；首页就绪较晚时仍保留完整的短过渡。
-            startDelay = (remaining / durationScale).toLong().minus(duration).coerceAtLeast(0L)
-            interpolator = AnimationUtils.loadInterpolator(activity, R.interpolator.splash_exit)
-            addUpdateListener {
-                val opacity = it.animatedValue as Float
-                background.alpha = (backgroundAlpha * opacity).roundToInt()
-                // 图标可能由独立 Surface 绘制，单独赋绝对透明度，避免父层透明度逐帧累乘。
-                icon?.alpha = iconAlpha * opacity
+        val iconView = splashScreenView.iconView
+        val animator: Animator = if (iconView != null) {
+            AnimatorSet().apply {
+                playTogether(
+                    fadeOut,
+                    ObjectAnimator.ofFloat(iconView, View.SCALE_X, 1f, SPLASH_EXIT_ICON_END_SCALE).apply {
+                        duration = SPLASH_EXIT_FADE_DURATION_MS
+                        this.interpolator = interpolator
+                    },
+                    ObjectAnimator.ofFloat(iconView, View.SCALE_Y, 1f, SPLASH_EXIT_ICON_END_SCALE).apply {
+                        duration = SPLASH_EXIT_FADE_DURATION_MS
+                        this.interpolator = interpolator
+                    },
+                )
             }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    dismiss()
-                }
-            })
+        } else {
+            fadeOut
         }
+        // 等眨眼 AVD 剩余部分自然播完再淡出，既不阻塞首帧绘制也不腰斩眼部动效。
+        animator.startDelay = remainingMs
+        animator.addListener(
+            object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    removeActiveSplashView()
+                }
+            },
+        )
         exitAnimator = animator
         animator.start()
     }
 
-    private fun dismiss() {
-        exitAnimator?.let {
-            it.removeAllListeners()
-            it.removeAllUpdateListeners()
-            it.cancel()
-        }
+    private fun removeActiveSplashView() {
         exitAnimator = null
-        val view = splashView
-        splashView = null
-        view?.remove()
-    }
-
-    override fun onStop(owner: LifecycleOwner) {
-        hasStopped = true
-        dismiss()
+        val splashView = activeSplashView ?: return
+        activeSplashView = null
+        splashView.remove()
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
-        dismiss()
         if (content.viewTreeObserver.isAlive) {
             content.viewTreeObserver.removeOnPreDrawListener(this)
         }
         activity.splashScreen.clearOnExitAnimationListener()
+        exitAnimator?.cancel()
+        removeActiveSplashView()
         activity.lifecycle.removeObserver(this)
     }
-}
-
-internal fun remainingSplashAnimationMillis(
-    animationStart: Instant?,
-    animationDuration: Duration?,
-    now: Instant,
-    durationScale: Float,
-): Long {
-    if (animationStart == null || animationDuration == null ||
-        !durationScale.isFinite() || durationScale <= 0f
-    ) return 0L
-
-    val duration = (animationDuration.toMillis() * durationScale).toLong().coerceAtLeast(0L)
-    val elapsed = Duration.between(animationStart, now).toMillis()
-    return (duration - elapsed).coerceIn(0L, duration)
 }

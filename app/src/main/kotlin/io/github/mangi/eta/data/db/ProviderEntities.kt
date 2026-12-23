@@ -7,6 +7,8 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import io.github.mangi.eta.data.model.GeminiEndpointMode
+import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomHeader
@@ -17,8 +19,10 @@ import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
+import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
+import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -43,6 +47,12 @@ internal data class ProviderEntity(
     @ColumnInfo(name = "hosted_web_search_enabled", defaultValue = "0")
     val hostedWebSearchEnabled: Boolean,
     @ColumnInfo(name = "anthropic_version") val anthropicVersion: String,
+    @ColumnInfo(name = "auth_mode", defaultValue = "'api_key'")
+    val authMode: String = ProviderAuthModes.API_KEY,
+    @ColumnInfo(name = "vertex_project", defaultValue = "''")
+    val vertexProject: String = "",
+    @ColumnInfo(name = "vertex_location", defaultValue = "'global'")
+    val vertexLocation: String = GeminiProviderSetting.DEFAULT_VERTEX_LOCATION,
 )
 
 @Serializable
@@ -72,6 +82,8 @@ internal data class ProviderModelEntity(
     @ColumnInfo(name = "owned_by") val ownedBy: String?,
     @ColumnInfo(name = "context_window") val contextWindow: Int?,
     @ColumnInfo(name = "context_window_override") val contextWindowOverride: Int?,
+    @ColumnInfo(name = "max_output_tokens") val maxOutputTokens: Int? = null,
+    @ColumnInfo(name = "max_output_tokens_override") val maxOutputTokensOverride: Int? = null,
     @ColumnInfo(name = "input_modalities_json") val inputModalitiesJson: String,
     @ColumnInfo(name = "output_modalities_json") val outputModalitiesJson: String,
     @ColumnInfo(name = "attachment") val attachment: Boolean?,
@@ -84,6 +96,9 @@ internal data class ProviderModelEntity(
     val reasoningCapabilitiesOverrideJson: String = "null",
     @ColumnInfo(name = "structured_output") val structuredOutput: Boolean?,
     @ColumnInfo(name = "supports_temperature") val supportsTemperature: Boolean?,
+    @ColumnInfo(name = "reasoning_field") val reasoningField: String? = null,
+    @ColumnInfo(name = "api_protocol_override") val apiProtocolOverride: String? = null,
+    @ColumnInfo(name = "base_url_override") val baseUrlOverride: String? = null,
     @ColumnInfo(name = "custom_headers_json") val customHeadersJson: String,
     @ColumnInfo(name = "custom_body_json") val customBodyJson: String,
     val source: String,
@@ -105,7 +120,8 @@ internal fun ProviderSetting.toEntity(): ProviderEntity =
         type = storageType,
         name = name,
         baseUrl = baseUrl,
-        apiKey = apiKey,
+        apiKey = apiKey.takeIf { authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+        authMode = authMode,
         isEnabled = isEnabled,
         isBuiltIn = isBuiltIn,
         sortOrder = sortOrder,
@@ -117,12 +133,18 @@ internal fun ProviderSetting.toEntity(): ProviderEntity =
             is OpenAiCompatibleProviderSetting -> endpointMode
             is CustomProviderSetting -> endpointMode
             is AnthropicProviderSetting -> OpenAiEndpointMode.CHAT_COMPLETIONS
+            is GeminiProviderSetting -> GeminiEndpointMode.normalize(endpointMode)
         },
         hostedWebSearchEnabled = hostedWebSearchEnabled,
         anthropicVersion = when (this) {
             is AnthropicProviderSetting -> anthropicVersion
             else -> AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION
         },
+        vertexProject = (this as? GeminiProviderSetting)?.vertexProject.orEmpty(),
+        vertexLocation = (this as? GeminiProviderSetting)?.vertexLocation
+            ?.trim()
+            ?.ifBlank { GeminiProviderSetting.DEFAULT_VERTEX_LOCATION }
+            ?: GeminiProviderSetting.DEFAULT_VERTEX_LOCATION,
     )
 
 internal fun ProviderSetting.toModelEntities(): List<ProviderModelEntity> =
@@ -132,7 +154,7 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
     val domainModels = models
         .sortedBy { it.sortOrder }
         .map(ProviderModelEntity::toDomain)
-    val sourceType = ProviderSourceRegistry.resolve(
+    val sourceType = ProviderConnectionProfile.forAuthMode(provider.authMode)?.sourceType ?: ProviderSourceRegistry.resolve(
         providerId = provider.id,
         baseUrl = provider.baseUrl,
         providerType = provider.type,
@@ -143,7 +165,8 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
             name = provider.name,
             baseUrl = provider.baseUrl,
             sourceType = sourceType,
-            apiKey = provider.apiKey,
+            apiKey = provider.apiKey.takeIf { provider.authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+            authMode = provider.authMode,
             isEnabled = provider.isEnabled,
             isBuiltIn = provider.isBuiltIn,
             sortOrder = provider.sortOrder,
@@ -157,12 +180,33 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
             },
         )
 
-        ProviderTypes.CUSTOM -> CustomProviderSetting(
+        ProviderTypes.GEMINI -> GeminiProviderSetting(
             id = provider.id,
             name = provider.name,
             baseUrl = provider.baseUrl,
             sourceType = sourceType,
             apiKey = provider.apiKey,
+            isEnabled = provider.isEnabled,
+            isBuiltIn = provider.isBuiltIn,
+            sortOrder = provider.sortOrder,
+            systemPrompt = provider.systemPrompt,
+            models = domainModels,
+            customHeaders = ProviderJson.decodeHeaders(provider.customHeadersJson),
+            customBody = ProviderJson.decodeBody(provider.customBodyJson),
+            createdAt = provider.createdAt,
+            hostedWebSearchEnabled = provider.hostedWebSearchEnabled,
+            endpointMode = GeminiEndpointMode.normalize(provider.endpointMode),
+            vertexProject = provider.vertexProject,
+            vertexLocation = provider.vertexLocation.ifBlank { GeminiProviderSetting.DEFAULT_VERTEX_LOCATION },
+        )
+
+        ProviderTypes.CUSTOM -> CustomProviderSetting(
+            id = provider.id,
+            name = provider.name,
+            baseUrl = provider.baseUrl,
+            sourceType = sourceType,
+            apiKey = provider.apiKey.takeIf { provider.authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+            authMode = provider.authMode,
             isEnabled = provider.isEnabled,
             isBuiltIn = provider.isBuiltIn,
             sortOrder = provider.sortOrder,
@@ -180,7 +224,8 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
             name = provider.name,
             baseUrl = provider.baseUrl,
             sourceType = sourceType,
-            apiKey = provider.apiKey,
+            apiKey = provider.apiKey.takeIf { provider.authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+            authMode = provider.authMode,
             isEnabled = provider.isEnabled,
             isBuiltIn = provider.isBuiltIn,
             sortOrder = provider.sortOrder,
@@ -199,6 +244,7 @@ private val ProviderSetting.storageType: String
     get() = when (this) {
         is OpenAiCompatibleProviderSetting -> ProviderTypes.OPENAI_COMPATIBLE
         is AnthropicProviderSetting -> ProviderTypes.ANTHROPIC
+        is GeminiProviderSetting -> ProviderTypes.GEMINI
         is CustomProviderSetting -> ProviderTypes.CUSTOM
     }
 
@@ -214,6 +260,8 @@ private fun Model.toEntity(providerId: String): ProviderModelEntity =
         ownedBy = ownedBy,
         contextWindow = contextWindow,
         contextWindowOverride = contextWindowOverride,
+        maxOutputTokens = maxOutputTokens,
+        maxOutputTokensOverride = maxOutputTokensOverride,
         inputModalitiesJson = ProviderJson.encodeStrings(inputModalities),
         outputModalitiesJson = ProviderJson.encodeStrings(outputModalities),
         attachment = attachment,
@@ -226,6 +274,9 @@ private fun Model.toEntity(providerId: String): ProviderModelEntity =
         ),
         structuredOutput = structuredOutput,
         supportsTemperature = supportsTemperature,
+        reasoningField = normalizedReasoningField,
+        apiProtocolOverride = effectiveApiProtocolOverride?.wireId,
+        baseUrlOverride = normalizedBaseUrlOverride,
         customHeadersJson = ProviderJson.encodeHeaders(customHeaders),
         customBodyJson = ProviderJson.encodeBody(customBody),
         source = source.name.lowercase(),
@@ -243,6 +294,8 @@ private fun ProviderModelEntity.toDomain(): Model =
         sortOrder = sortOrder,
         contextWindow = contextWindow,
         contextWindowOverride = contextWindowOverride,
+        maxOutputTokens = maxOutputTokens,
+        maxOutputTokensOverride = maxOutputTokensOverride,
         inputModalities = ProviderJson.decodeStrings(inputModalitiesJson).ifEmpty {
             listOf(Model.TEXT_MODALITY)
         },
@@ -259,6 +312,9 @@ private fun ProviderModelEntity.toDomain(): Model =
         ),
         structuredOutput = structuredOutput,
         supportsTemperature = supportsTemperature,
+        reasoningField = reasoningField,
+        apiProtocolOverride = apiProtocolOverride,
+        baseUrlOverride = baseUrlOverride,
         customHeaders = ProviderJson.decodeHeaders(customHeadersJson),
         customBody = ProviderJson.decodeBody(customBodyJson),
         source = runCatching { ModelSource.valueOf(source.uppercase()) }.getOrDefault(

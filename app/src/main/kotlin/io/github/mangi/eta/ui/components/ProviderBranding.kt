@@ -14,9 +14,14 @@ internal fun providerBrandLogoRes(provider: ProviderSetting): Int? =
 internal fun providerBrandLogoRes(sourceType: String): Int? =
     when (ProviderSourceRegistry.normalize(sourceType)) {
         ProviderSourceTypes.OPENAI -> R.drawable.provider_logo_openai
+        ProviderSourceTypes.XAI -> R.drawable.model_logo_grok
+        ProviderSourceTypes.GEMINI -> R.drawable.model_logo_gemini
         ProviderSourceTypes.ANTHROPIC -> R.drawable.provider_logo_anthropic
         ProviderSourceTypes.BAILIAN -> R.drawable.provider_logo_bailian
         ProviderSourceTypes.DEEPSEEK -> R.drawable.provider_logo_deepseek
+        ProviderSourceTypes.VOLCENGINE -> R.drawable.model_logo_doubao
+        ProviderSourceTypes.ZHIPU -> R.drawable.model_logo_zai
+        ProviderSourceTypes.HUNYUAN -> R.drawable.model_logo_hunyuan
         ProviderSourceTypes.MOONSHOT -> R.drawable.provider_logo_kimi
         ProviderSourceTypes.MIMO -> R.drawable.provider_logo_mimo
         ProviderSourceTypes.MINIMAX -> R.drawable.provider_logo_minimax

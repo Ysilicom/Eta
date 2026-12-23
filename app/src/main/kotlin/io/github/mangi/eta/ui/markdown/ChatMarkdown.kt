@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.markdown
 
-import android.util.LruCache
+import androidx.compose.foundation.OverscrollEffect
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -33,12 +34,12 @@ internal fun StaticMarkdown(
     val style = rememberMarkdownStyle(tone)
     val reusable = parsed?.takeIf { it.inlineStyle == style.inline }
     val document = reusable ?: produceState(
-        initialValue = StaticDocumentCache.get(content, style.inline),
+        initialValue = staticMarkdownDocumentCache.get(content, style.inline),
         content,
         style.inline,
     ) {
-        value = StaticDocumentCache.get(content, style.inline)
-            ?: withContext(Dispatchers.Default) { StaticDocumentCache.parse(content, style.inline) }
+        value = staticMarkdownDocumentCache.get(content, style.inline)
+            ?: withContext(Dispatchers.Default) { staticMarkdownDocumentCache.parse(content, style.inline) }
     }.value
     if (document == null) {
         // 解析完成前以同字号原文占位，高度与最终排版接近，避免列表越界绘制。
@@ -46,6 +47,38 @@ internal fun StaticMarkdown(
     } else {
         MarkdownContent(document = document, style = style, modifier = modifier)
     }
+}
+
+/**
+ * 独立滚动视口内的长篇静态 Markdown（如 MEMORY.md 预览）。
+ *
+ * 解析未完成前不渲染整篇原文占位（避免几十 KiB 的单节点 MultiParagraph 在页面进入动画中阻塞主线程），
+ * 解析后通过 [LazyMarkdownContent] 按视口虚拟化渲染。
+ */
+@Composable
+internal fun LazyStaticMarkdown(
+    content: String,
+    tone: MarkdownTone,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    overscrollEffect: OverscrollEffect? = null,
+) {
+    val style = rememberMarkdownStyle(tone)
+    val document = produceState(
+        initialValue = staticMarkdownDocumentCache.get(content, style.inline),
+        content,
+        style.inline,
+    ) {
+        value = staticMarkdownDocumentCache.get(content, style.inline)
+            ?: withContext(Dispatchers.Default) { staticMarkdownDocumentCache.parse(content, style.inline) }
+    }.value ?: return
+    LazyMarkdownContent(
+        document = document,
+        style = style,
+        modifier = modifier,
+        contentPadding = contentPadding,
+        overscrollEffect = overscrollEffect,
+    )
 }
 
 /**
@@ -131,20 +164,4 @@ internal fun StreamingMarkdown(
             }
         },
     )
-}
-
-/**
- * 已完成消息的文档缓存。内容与行内样式共同决定文档；容量按条数限制，
- * 足以覆盖一屏上下来回滚动的历史消息。
- */
-private object StaticDocumentCache {
-    private val cache = LruCache<Pair<String, MarkdownInlineStyle>, MarkdownDocument>(MAX_ENTRIES)
-
-    fun get(content: String, style: MarkdownInlineStyle): MarkdownDocument? = cache.get(content to style)
-
-    fun parse(content: String, style: MarkdownInlineStyle): MarkdownDocument =
-        StreamingGfmParserSession().parse(content, isComplete = true, style = style).document
-            .also { cache.put(content to style, it) }
-
-    private const val MAX_ENTRIES = 96
 }

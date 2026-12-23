@@ -2,7 +2,7 @@ package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.agent.model.AgentFileReference
-import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -22,12 +22,29 @@ internal data class AgentChatUiState(
     val availableReasoningEfforts: List<ReasoningEffort> = emptyList(),
     val pendingImages: List<PendingImageUi> = emptyList(),
     val pendingFileReferences: List<PendingFileReferenceUi> = emptyList(),
+    val queuedMessages: List<QueuedMessageUi> = emptyList(),
+    val inputSyncVersion: Int = 0,
+    val focusInputOnSync: Boolean = true,
     val appliedRuntimeRunIds: List<String> = emptyList(),
     val messageEdit: MessageEditUiState? = null,
     val roleplay: RoleplayBinding? = null,
     val roleplayMessages: RoleplayMessageState = RoleplayMessageState(),
+    /** 窗口外但参与正文修订的同批消息原文；仅按需加载，不写入会话元数据。 */
+    val roleplayOriginalContents: Map<String, String> = emptyMap(),
     /** 会话最近一次发送使用的本地 Model.id；null 表示尚未绑定，跟随默认模型。 */
     val modelId: String? = null,
+    /** 未打开的会话仅保留侧栏预览，不能把占位状态写回消息和上下文。 */
+    val isConversationLoaded: Boolean = true,
+    /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */
+    val messageStartIndex: Int = 0,
+    val hasEarlierMessages: Boolean = false,
+    /** 当前窗口之前（sort_index < messageStartIndex）已持久化消息的全量统计前缀。 */
+    val earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
+    /** 活跃 run 当前段尚未落盘到消息气泡的在途累计统计。 */
+    val liveTurnUsage: LiveTurnUsageUi? = null,
+    val conversationCharacterId: String? = null,
+    val conversationCharacterName: String? = null,
+    val conversationCharacterAvatarPath: String? = null,
 ) {
     val canCompactContext: Boolean get() = !isStreaming && messageEdit == null && history.any {
         !it.contextSummary && (it.role == "assistant" || it.role == "tool")
@@ -48,6 +65,12 @@ data class UserMessageUi(
 ) : AgentChatMessageUi
 
 @Immutable
+data class MessageSourceUi(
+    val url: String,
+    val title: String = "",
+)
+
+@Immutable
 data class AgentMessageUi(
     override val id: String,
     val content: String,
@@ -57,6 +80,7 @@ data class AgentMessageUi(
     val characterEditable: Boolean = false,
     val candidateCount: Int = 1,
     val selectedCandidate: Int = 0,
+    val sources: List<MessageSourceUi> = emptyList(),
 ) : AgentChatMessageUi
 
 enum class SystemNoticeCode(val wireValue: String) {
@@ -74,6 +98,18 @@ enum class SystemNoticeCode(val wireValue: String) {
     }
 }
 
+/** 上下文压缩的持久化终态；与运行期 [SystemNoticeMessageUi.running] 正交。 */
+enum class CompactionOutcome(val wireValue: String) {
+    Succeeded("succeeded"),
+    Failed("failed");
+
+    companion object {
+        fun fromWireValue(value: String?): CompactionOutcome? = entries.firstOrNull {
+            it.wireValue == value
+        }
+    }
+}
+
 /** Eta 自己生成的消息只保存稳定状态码，展示时再按当前语言解析。 */
 @Immutable
 data class SystemNoticeMessageUi(
@@ -83,6 +119,12 @@ data class SystemNoticeMessageUi(
     val contextTokens: Int? = null,
     /** 仅运行期存在的进行中标记，不随消息持久化；恢复的历史通知始终视为已结束。 */
     val running: Boolean = false,
+    val usage: TokenUsageUi? = null,
+    val archiveId: String = "",
+    val tokensBefore: Int? = null,
+    val summaryText: String? = null,
+    val coveredUserTurns: Int? = null,
+    val compactionOutcome: CompactionOutcome? = null,
 ) : AgentChatMessageUi
 
 @Immutable
@@ -92,13 +134,36 @@ data class TokenUsageUi(
     val outputTokens: Int? = null,
     val reasoningTokens: Int? = null,
     val cachedTokens: Int? = null,
+    val cacheWriteTokens: Int? = null,
+    val requestKind: String? = null,
+    val stepCount: Int? = null,
+    val llmMs: Long? = null,
+    val toolMs: Long? = null,
+    val ttftMs: Long? = null,
+    val ttftSteps: Int? = null,
+    val decodeMs: Long? = null,
+    val decodeTokens: Int? = null,
 ) {
     val isEmpty: Boolean
         get() = contextTokens == null &&
             inputTokens == null &&
             outputTokens == null &&
             reasoningTokens == null &&
-            cachedTokens == null
+            cachedTokens == null &&
+            cacheWriteTokens == null &&
+            stepCount == null &&
+            llmMs == null &&
+            toolMs == null &&
+            ttftMs == null &&
+            ttftSteps == null &&
+            decodeMs == null &&
+            decodeTokens == null
+
+    val hasPerformanceStats: Boolean
+        get() = (llmMs != null && llmMs > 0L) ||
+            (toolMs != null && toolMs > 0L) ||
+            (ttftMs != null && (ttftSteps ?: 1) > 0) ||
+            (decodeMs != null && decodeMs > 0L && (decodeTokens ?: outputTokens ?: 0) > 0)
 }
 
 @Immutable
@@ -108,7 +173,11 @@ data class ThinkingMessageUi(
     val isStreaming: Boolean,
     val elapsedSeconds: Int? = null,
     val collapsed: Boolean = false,
-) : AgentChatMessageUi
+) : AgentChatMessageUi {
+    /** 仅在流式进行中或存在非空白内容时视为可见思考，统一过滤空壳历史记录。 */
+    val isVisible: Boolean
+        get() = isStreaming || content.isNotBlank()
+}
 
 /**
  * 首页的 Run trace 入口卡片：展示 Agent 当前可调用的能力分组。
@@ -173,6 +242,15 @@ data class PendingImageUi(
 data class PendingFileReferenceUi(
     val id: String,
     val reference: AgentFileReference,
+)
+
+@Immutable
+internal data class QueuedMessageUi(
+    val id: String,
+    val content: String,
+    val pendingImages: List<PendingImageUi> = emptyList(),
+    val pendingFileReferences: List<PendingFileReferenceUi> = emptyList(),
+    val immediateInterrupt: Boolean = false,
 )
 
 @Immutable

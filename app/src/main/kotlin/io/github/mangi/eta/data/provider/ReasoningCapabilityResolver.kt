@@ -46,6 +46,9 @@ internal object ReasoningCapabilityResolver {
         return when (sourceType) {
             ProviderSourceTypes.OPENAI -> when {
                 model == "gpt-6-astra" -> capabilities(lowToMax, mandatory = true)
+                model == "gpt-6.1-sol" -> capabilities(
+                    lowToMax, mandatory = true, defaultEffort = ReasoningEffort.MEDIUM,
+                )
                 model == "gpt-6-sol" || model == "gpt-6-luna" -> capabilities(
                     lowToMax,
                     canDisable = true,
@@ -66,6 +69,8 @@ internal object ReasoningCapabilityResolver {
                     )
                 else -> null
             }
+
+            ProviderSourceTypes.GEMINI -> GeminiModelCapabilities.reasoningCapabilities(model)
 
             ProviderSourceTypes.ANTHROPIC -> when (model) {
                 "claude-fable-5", "claude-fable-5-1" ->
@@ -118,6 +123,43 @@ internal object ReasoningCapabilityResolver {
                 )
                 model.startsWith("kimi-k2.7-code") -> mandatoryDefault()
                 model.startsWith("kimi-k2.6") -> capabilities(emptyList(), canDisable = true)
+                else -> null
+            }
+
+            ProviderSourceTypes.VOLCENGINE -> when {
+                model.startsWith("doubao-seed-") -> capabilities(
+                    supported = listOf(
+                        ReasoningEffort.MINIMAL,
+                        ReasoningEffort.LOW,
+                        ReasoningEffort.MEDIUM,
+                        ReasoningEffort.HIGH,
+                    ),
+                    canDisable = true,
+                    defaultEffort = ReasoningEffort.HIGH,
+                )
+                else -> null
+            }
+
+            ProviderSourceTypes.ZHIPU -> when {
+                model == "glm-5.4" -> capabilities(
+                    supported = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                    mandatory = true,
+                    defaultEffort = ReasoningEffort.HIGH,
+                )
+                model.startsWith("glm-5.2") || model.startsWith("glm-5.3") -> capabilities(
+                    supported = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                    canDisable = true,
+                    defaultEffort = ReasoningEffort.HIGH,
+                )
+                model.startsWith("glm-5") ||
+                    model.startsWith("glm-4.7") ||
+                    model.startsWith("glm-4.6") ||
+                    model.startsWith("glm-4.5") -> capabilities(emptyList(), canDisable = true)
+                else -> null
+            }
+
+            ProviderSourceTypes.HUNYUAN -> when {
+                model == "hy4" || model.startsWith("hy4-") -> capabilities(emptyList(), canDisable = true)
                 else -> null
             }
 

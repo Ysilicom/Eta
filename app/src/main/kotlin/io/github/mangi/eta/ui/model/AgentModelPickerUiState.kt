@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import java.text.NumberFormat
@@ -34,9 +35,61 @@ internal data class AgentModelOptionUi(
 )
 
 @Immutable
+internal data class SessionStatsSummaryUi(
+    val turns: Int = 0,
+    val steps: Int = 0,
+    val llmMs: Long = 0L,
+    val toolMs: Long = 0L,
+    val ttftMs: Long = 0L,
+    val ttftSteps: Int = 0,
+    val decodeMs: Long = 0L,
+    val decodeTokens: Long = 0L,
+    val promptTokens: Long = 0L,
+    val uncachedInputTokens: Long = 0L,
+    val cacheWriteTokens: Long = 0L,
+    val hasCacheWriteTokens: Boolean = false,
+    val cachedTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val reasoningTokens: Long = 0L,
+    val compactionCount: Int = 0,
+    val compactionPromptTokens: Long = 0L,
+    val compactionUncachedTokens: Long = 0L,
+    val compactionCacheWriteTokens: Long = 0L,
+    val compactionCachedTokens: Long = 0L,
+    val compactionOutputTokens: Long = 0L,
+    val lastCompactionPromptTokens: Long? = null,
+    val lastCompactionCachedTokens: Long? = null,
+    val lastCompactionCacheWriteTokens: Long? = null,
+    val lastCompactionOutputTokens: Long? = null,
+    val lastCompactionArchiveId: String = "",
+    val lastCompactionPaybackTurns: Int? = null,
+    val lastCompactionTurnsAfter: Int = 0,
+    val lastCompactionPaidBack: Boolean = false,
+    val subagentCount: Int = 0,
+    val subagentPromptTokens: Long = 0L,
+    val subagentCachedTokens: Long = 0L,
+    val subagentOutputTokens: Long = 0L,
+    val ttlOrPrefixMissTokens: Long = 0L,
+    val compactionRepayTokens: Long = 0L,
+    val hasTokenUsage: Boolean = false,
+) {
+    val totalTokens: Long
+        get() = promptTokens +
+            outputTokens +
+            compactionPromptTokens +
+            compactionOutputTokens +
+            subagentPromptTokens +
+            subagentOutputTokens
+
+    val hasPerformanceStats: Boolean
+        get() = llmMs > 0L || toolMs > 0L || ttftSteps > 0 || (decodeMs > 0L && decodeTokens > 0L)
+}
+
+@Immutable
 internal data class AgentContextUsageUi(
     val contextTokens: Int?,
     val contextWindow: Int?,
+    val sessionStats: SessionStatsSummaryUi = SessionStatsSummaryUi(),
 ) {
     val progress: Float?
         get() = contextUsageProgress(contextTokens, contextWindow)
@@ -51,6 +104,7 @@ internal object AgentModelPickerProjector {
         val enabledProviders = providers
             .asSequence()
             .filter(ProviderSetting::isEnabled)
+            .filter { it.authMode == ProviderAuthModes.API_KEY || ProviderAuthModes.isOAuth(it.authMode) }
             .sortedBy(ProviderSetting::sortOrder)
             .toList()
         val selectedProvider = enabledProviders.firstOrNull { it.id == selectedProviderId }
@@ -67,7 +121,10 @@ internal object AgentModelPickerProjector {
                 .firstOrNull { it.id == selectedModelId }
         val groups = enabledProviders
             .asSequence()
-            .filter { it.apiKey.isNotBlank() }
+            .filter {
+                ProviderAuthModes.isOAuth(it.authMode) ||
+                    (it.authMode == ProviderAuthModes.API_KEY && it.apiKey.isNotBlank())
+            }
             .mapNotNull { provider ->
                 val sourceType = ProviderSourceRegistry.resolve(provider)
                 val models = provider.models
@@ -122,20 +179,21 @@ internal fun AgentModelPickerUiState.filterGroups(query: String): List<AgentMode
 internal fun latestContextUsage(
     messages: List<AgentChatMessageUi>,
     selectedModel: AgentModelOptionUi?,
-): AgentContextUsageUi {
-    for (message in messages.asReversed()) {
-        when (message) {
-            is AgentMessageUi -> message.usage?.contextTokens?.let {
-                return AgentContextUsageUi(it, selectedModel?.contextWindow)
-            }
-            is SystemNoticeMessageUi -> if (message.code == SystemNoticeCode.ContextCompaction) {
-                return AgentContextUsageUi(null, selectedModel?.contextWindow)
-            }
-            else -> Unit
-        }
-    }
-    return AgentContextUsageUi(null, selectedModel?.contextWindow)
-}
+    earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
+    liveTurnUsage: LiveTurnUsageUi? = null,
+): AgentContextUsageUi = SessionStatsFold(earlierStatsPrefix)
+    .acceptMessages(messages)
+    .acceptLiveTurnUsage(liveTurnUsage)
+    .toContextUsage(selectedModel?.contextWindow)
+
+internal fun deriveSessionStatsSummary(
+    messages: List<AgentChatMessageUi>,
+    earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
+    liveTurnUsage: LiveTurnUsageUi? = null,
+): SessionStatsSummaryUi = SessionStatsFold(earlierStatsPrefix)
+    .acceptMessages(messages)
+    .acceptLiveTurnUsage(liveTurnUsage)
+    .toSummary()
 
 internal fun contextUsageProgress(contextTokens: Int?, contextWindow: Int?): Float? {
     if (contextTokens == null || contextTokens < 0 || contextWindow == null || contextWindow <= 0) {

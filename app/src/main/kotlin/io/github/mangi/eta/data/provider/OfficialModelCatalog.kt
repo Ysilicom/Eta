@@ -1,15 +1,24 @@
 package io.github.mangi.eta.data.provider
 
+import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.CustomProviderSetting
+import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 
 internal object OfficialModelCatalog {
-    internal const val CURRENT_REVISION = 1
+    internal const val CURRENT_REVISION = 7
+
+    private val vertexPresetModelIds = setOf(
+        "gemini-helium",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
+    )
 
     // 旧安装只补入本次新增的模型，避免恢复用户主动删除的旧预设。
     private val additionsByRevision = mapOf(
@@ -22,26 +31,20 @@ internal object OfficialModelCatalog {
             ProviderSourceTypes.DEEPSEEK to setOf("deepseek-flash"),
             ProviderSourceTypes.MIMO to setOf("mimo-v2.6-pro", "mimo-v2.6-flash"),
             ProviderSourceTypes.STEPFUN to setOf("step-5-preview"),
-        )
+        ),
+        2 to mapOf(ProviderSourceTypes.OPENAI to setOf("gpt-6.1-sol")),
+        4 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-3.8-flash")),
+        5 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-4-carbon")),
+        6 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-4-neon", "gemini-4-hydrogen")),
+        7 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-helium")),
     )
 
     private val modelsByCatalogId: Map<String, List<Model>> = mapOf(
         ProviderSourceTypes.OPENAI to listOf(
             officialModel(
-                id = "builtin-openai-gpt-6-astra",
-                modelId = "gpt-6-astra",
-                displayName = "GPT-6 Astra",
-                ownedBy = "openai",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_050_000,
-            ),
-            officialModel(
-                id = "builtin-openai-gpt-6-sol",
-                modelId = "gpt-6-sol",
-                displayName = "GPT-6 Sol",
+                id = "builtin-openai-gpt-6-1-sol",
+                modelId = "gpt-6.1-sol",
+                displayName = "GPT-6.1 Sol",
                 ownedBy = "openai",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -61,9 +64,9 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_050_000,
             ),
             officialModel(
-                id = "builtin-openai-gpt-5-6-sol",
-                modelId = "gpt-5.6-sol",
-                displayName = "GPT-5.6 Sol",
+                id = "builtin-openai-gpt-6-astra",
+                modelId = "gpt-6-astra",
+                displayName = "GPT-6 Astra",
                 ownedBy = "openai",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -71,38 +74,63 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_050_000,
             ),
+        ).map { it.copy(contextWindowOverride = it.contextWindow) },
+        ProviderSourceTypes.GEMINI to listOf(
             officialModel(
-                id = "builtin-openai-gpt-5-6-terra",
-                modelId = "gpt-5.6-terra",
-                displayName = "GPT-5.6 Terra",
-                ownedBy = "openai",
+                id = "builtin-gemini-helium",
+                modelId = "gemini-helium",
+                displayName = "Gemini Helium",
+                ownedBy = "google",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                contextWindow = 1_050_000,
+                contextWindow = 1_048_576,
             ),
             officialModel(
-                id = "builtin-openai-gpt-5-6-luna",
-                modelId = "gpt-5.6-luna",
-                displayName = "GPT-5.6 Luna",
-                ownedBy = "openai",
+                id = "builtin-gemini-4-neon",
+                modelId = "gemini-4-neon",
+                displayName = "Gemini 4 Neon",
+                ownedBy = "google",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                contextWindow = 1_050_000,
+                contextWindow = 1_048_576,
             ),
             officialModel(
-                id = "builtin-openai-gpt-5-5",
-                modelId = "gpt-5.5",
-                displayName = "GPT-5.5",
-                ownedBy = "openai",
+                id = "builtin-gemini-4-hydrogen",
+                modelId = "gemini-4-hydrogen",
+                displayName = "Gemini 4 Hydrogen",
+                ownedBy = "google",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
                 reasoning = true,
-            )
-        ),
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
+                id = "builtin-gemini-4-carbon",
+                modelId = "gemini-4-carbon",
+                displayName = "Gemini 4 Carbon",
+                ownedBy = "google",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
+                id = "builtin-gemini-3-8-flash",
+                modelId = "gemini-3.8-flash",
+                displayName = "Gemini 3.8 Flash",
+                ownedBy = "google",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+        ).map { it.copy(contextWindowOverride = it.contextWindow) },
         ProviderSourceTypes.ANTHROPIC to listOf(
             officialModel(
                 id = "builtin-anthropic-claude-fable-5-1",
@@ -381,10 +409,136 @@ internal object OfficialModelCatalog {
                 contextWindow = 256_000,
             ),
         ),
+        ProviderSourceTypes.VOLCENGINE to listOf(
+            officialModel(
+                id = "builtin-volcengine-doubao-seed-evolving",
+                modelId = "doubao-seed-evolving",
+                displayName = "Doubao Seed Evolving",
+                ownedBy = "volcengine",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-volcengine-doubao-seed-2-1-pro",
+                modelId = "doubao-seed-2-1-pro-260915",
+                displayName = "Doubao Seed 2.1 Pro",
+                ownedBy = "volcengine",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-volcengine-doubao-seed-2-1-turbo",
+                modelId = "doubao-seed-2-1-turbo-260628",
+                displayName = "Doubao Seed 2.1 Turbo",
+                ownedBy = "volcengine",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 256_000,
+            ),
+            officialModel(
+                id = "builtin-volcengine-doubao-seed-2-1-lite",
+                modelId = "doubao-seed-2-1-lite-260915",
+                displayName = "Doubao Seed 2.1 Lite",
+                ownedBy = "volcengine",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+        ),
+        ProviderSourceTypes.ZHIPU to listOf(
+            officialModel(
+                id = "builtin-zhipu-glm-5-4",
+                modelId = "glm-5.4",
+                displayName = "GLM-5.4",
+                ownedBy = "zhipu",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-zhipu-glm-5-3",
+                modelId = "glm-5.3",
+                displayName = "GLM-5.3",
+                ownedBy = "zhipu",
+                inputModalities = listOf(Model.TEXT_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-zhipu-glm-5-3-flash",
+                modelId = "glm-5.3-flash",
+                displayName = "GLM-5.3 Flash",
+                ownedBy = "zhipu",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-zhipu-glm-5-3-flashx",
+                modelId = "glm-5.3-flashx",
+                displayName = "GLM-5.3 FlashX",
+                ownedBy = "zhipu",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+        ),
+        ProviderSourceTypes.HUNYUAN to listOf(
+            officialModel(
+                id = "builtin-hunyuan-hy4",
+                modelId = "hy4",
+                displayName = "Hunyuan 4",
+                ownedBy = "tencent",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-hunyuan-hy4-flash",
+                modelId = "hy4-flash",
+                displayName = "Hunyuan 4 Flash",
+                ownedBy = "tencent",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+        ),
     )
 
     fun modelsForProvider(provider: ProviderSetting): List<Model> =
         modelsForCatalogId(catalogIdFor(provider))
+            .let { models ->
+                if (provider is GeminiProviderSetting && provider.isVertexAi) {
+                    val location = ProviderUrls.vertexConfiguredLocation(provider.baseUrl, provider.vertexLocation)
+                    val official = ProviderUrls.isOfficialVertexBaseUrl(provider.baseUrl)
+                    models.filter { model ->
+                        model.modelId in vertexPresetModelIds &&
+                            (!official || location in setOf("global", "us", "eu"))
+                    }
+                } else models
+            }
             .map { it.withCatalogReasoningCapabilities(catalogIdFor(provider)) }
             .withStableSortOrder()
 
@@ -415,6 +569,7 @@ internal object OfficialModelCatalog {
                     ?: official.displayName,
                 ownedBy = model.ownedBy ?: official.ownedBy,
                 contextWindow = model.contextWindow ?: official.contextWindow,
+                maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
                 inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
                 outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
                 attachment = model.attachment ?: official.attachment,
@@ -463,6 +618,7 @@ internal object OfficialModelCatalog {
         inputModalities: List<String> = listOf(Model.TEXT_MODALITY),
         outputModalities: List<String> = listOf(Model.TEXT_MODALITY),
         contextWindow: Int? = null,
+        maxOutputTokens: Int? = null,
         attachment: Boolean? = null,
         toolCall: Boolean? = null,
         reasoning: Boolean? = null,
@@ -477,6 +633,7 @@ internal object OfficialModelCatalog {
             isBuiltIn = true,
             source = ModelSource.CATALOG,
             contextWindow = contextWindow,
+            maxOutputTokens = maxOutputTokens,
             inputModalities = inputModalities,
             outputModalities = outputModalities,
             attachment = attachment,
